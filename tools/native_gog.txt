@@ -1,0 +1,42 @@
+# Guest functions in the GOG release's DOOMEternalx64vk.exe (SHA_GOG in the Makefile) replaced by native code: the
+# same functions as tools/native.txt (the Steam release), at this build's addresses. The two builds are the same
+# code laid out differently: the renderer (141bf9940-141cd2500) is 0xa370 higher than in the Steam build and
+# 0xa340 higher from 141cd2575 on (every one of its 498 Vulkan call sites lines up), the statically linked
+# NGX SDK is 0x9f10 higher (its 0x50 / 0x60 spacing of the Set helpers), idLocalization's lookup 0x90 lower.
+# Each line: address name, where name is a void name(CPU *c) (no prefix) taking Win64 arguments from c and returning in rax.
+# id Tech 7 renderer, native on Metal (src/render, RE1 style: engine functions, never the API below them)
+141c540c0 rn_image_create
+141c52390 rn_image_allocate
+141c52d40 rn_image_views
+141d13bf0 rn_swap_recreate
+141d135c0 rn_swap_acquire
+141d139b0 rn_swap_present
+141d29fe0 rn_transfer_run
+141c1cd90 rn_shader_create
+# ---- NGX (DLSS) -> MetalFX (src/render/rn_metalfx.m): the statically linked NGX SDK's entry points and the
+# parameter object's methods (the Set helpers; NGX-internal functions host the Get/Reset slots and callbacks) ----
+1422720b0 ngx_set_ptr
+142271ee0 ngx_set_ptr
+142271e80 ngx_set_ptr
+142271f90 ngx_set_i
+142271ff0 ngx_set_ui
+142271e30 ngx_set_d
+142271f40 ngx_set_f
+142272050 ngx_set_ull
+142271dd0 ngx_get_ptr
+142272980 ngx_get_i
+1422729e0 ngx_get_i
+142272ab0 ngx_get_d
+142272b90 ngx_get_f
+142272ca0 ngx_get_ull
+142272cf0 ngx_reset
+142273040 ngx_optimal_settings
+142273120 ngx_stats
+142272ea0 ngx_required_ext
+142272d50 ngx_init
+142272c40 ngx_get_cap_params
+142272b30 ngx_destroy_params
+142272a40 ngx_create_feature
+142272e50 ngx_release_feature
+142272c00 ngx_evaluate
+140360bb0 loc_get_string
