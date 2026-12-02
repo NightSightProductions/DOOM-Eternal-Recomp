@@ -1,0 +1,58 @@
+# Instruction patches for DOOMEternalx64vk.exe (Steam build), applied by the translator (make gen).
+# Each line: guest address, then C that replaces that instruction (C.<reg> names, as the translator emits).
+# ---- the engine's command buffers on Metal (src/render/rn_frame.m) ----
+141c35317 { extern void rn_cmd_open(uint64_t); rn_cmd_open(R_rcx); R_rax = 0; }   # F_141c34fe0 frame begin: context opens
+141c34674 { extern void rn_cmd_open(uint64_t); rn_cmd_open(R_rcx); R_rax = 0; }   # F_141c345e0 context opens a new segment
+141c34606 { extern void rn_cmd_end_pass(uint64_t); rn_cmd_end_pass(R_rcx); }      # F_141c345e0 its open pass ends first
+141c328cf { extern void rn_cmd_end_pass(uint64_t); rn_cmd_end_pass(R_rcx); }      # F_141c32860 frame end: open pass ends
+141c329fd { extern void rn_cmd_close(uint64_t); rn_cmd_close(R_rcx); R_rax = 0; } # F_141c32860 frame end: segment closes (= submit order)
+141c3a57e { extern uint64_t rn_frame_submit(uint64_t); R_rax = rn_frame_submit(R_r9); }   # F_141c3a080 submit batch
+141c3aa8e { extern uint64_t rn_frame_submit(uint64_t); R_rax = rn_frame_submit(R_r9); }   # F_141c3a080 last batch + frame fence
+# ---- render passes on Metal (src/render/rn_pass.m) ----
+141c363ec { extern uint64_t rn_cache_token(void); wr64(R_r9, rn_cache_token()); R_rax = 0; }   # F_141c361f0 framebuffer cache entry: an id
+141c35c8c { extern void rn_cmd_end_pass(uint64_t); rn_cmd_end_pass(R_rcx); }      # F_141c35c00 the open pass ends (targets changed)
+141c35e03 { extern void rn_pass_begin(uint64_t); rn_pass_begin(R_rbx); }          # F_141c35c00 the pass opens: Metal render encoder
+141c37a31 { extern void rn_cmd_end_pass(uint64_t); rn_cmd_end_pass(R_rcx); }      # F_141c37550 barrier flush ends the open pass
+141c37a8d { extern void rn_cmd_barrier(uint64_t); rn_cmd_barrier(R_rcx); R_rax = 0; }   # F_141c37550 the barrier flush: memory barrier in the open compute encoder (rn_frame.m)
+141c36c24 { extern uint64_t rn_pass_token(uint64_t); wr64(R_r9, rn_pass_token(R_rdi)); R_rax = 0; }   # F_141c36990 render pass cache entry: the context's target formats
+141c3000c { extern uint64_t rn_cache_token(void); wr64(R_r9, rn_cache_token()); R_rax = 0; }   # F_141c2fbc0 pipeline layout: an id
+141c2fb4b { extern void rn_pipeline_create(uint32_t, uint64_t, uint64_t); rn_pipeline_create((uint32_t)R_r8, R_r9, rd64(R_rsp + 0x28)); R_rax = 0; }   # F_141c2f6f0 graphics pipeline from the engine's description
+141c2e04a { extern void rn_draw_indexed(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t); rn_draw_indexed(R_rbx, R_r12, R_rbp, R_rsp, R_rsi & 0xffffffff); }   # F_141c2d9b0 indexed draw
+141c2cb0d { extern void rn_draw_indexed_multi(uint64_t, uint64_t, uint64_t, uint64_t); rn_draw_indexed_multi(R_rbx, R_rsi, R_rbp, R_rsp); }   # F_141c2c470 multi-draw: one record
+141c2d263 { extern void rn_draw_indexed_indirect(uint64_t, uint64_t, uint64_t, uint64_t); rn_draw_indexed_indirect(R_rbx, R_r12, R_rbp, R_rsp); }   # F_141c2cbc0 indirect draw
+141c321e9 { extern void rn_clear_depth_rect(uint64_t, uint64_t, uint32_t); rn_clear_depth_rect(R_rdi, R_rbx, rd32(R_rsp + 0x60)); R_rax = 0; }   # F_141c32140 depth rectangle clear in the open pass
+141c2c111 { extern uint64_t rn_pass_token_desc(uint64_t); wr64(R_r9, rn_pass_token_desc(R_rdx)); R_rax = 0; }   # F_141c2bf80 background pipeline compile: its render pass
+141c2f6c5 { extern void rn_compute_create(uint64_t, uint64_t); rn_compute_create(R_r9, rd64(R_rsp + 0x28)); R_rax = 0; }   # F_141c2f610 compute pipeline
+141c30d73 { extern void rn_cmd_end_pass(uint64_t); rn_cmd_end_pass(R_rcx); }   # F_141c30d00 dispatch: ends the open pass
+141c310a1 { extern void rn_dispatch(uint64_t, uint64_t, uint64_t, uint32_t, uint64_t); rn_dispatch(R_rdi, R_r12, R_rbp, 0, R_r13); }   # F_141c30d00 indirect dispatch
+141c310b4 { extern void rn_dispatch(uint64_t, uint64_t, uint64_t, uint32_t, uint64_t); rn_dispatch(R_rdi, R_r12, R_rbp, (uint32_t)R_r15, 0); }   # F_141c30d00 dispatch
+141c3422e { extern void rn_cmd_end_pass(uint64_t); rn_cmd_end_pass(R_rcx); }   # F_141c34410 area: pass ended before a transition
+141c38970 { extern void rn_cmd_end_pass(uint64_t); rn_cmd_end_pass(R_rcx); }   # pass ended before a transition
+141ca2a11 { extern void rn_copy_image(uint64_t, uint64_t, uint64_t, uint32_t, uint64_t); rn_copy_image(R_rcx, R_rdx, R_r9, 1, rd64(R_rsp + 0x30)); }   # image copy in a context
+# ---- the image streamer's staging command buffers (141d5e390 begin, 141d5e630 / 141d5e850 end + submit): the frame's
+# own open / close / submit (src/render/rn_frame.m), so streamed textures and buffers reach Metal ----
+141d5e406 { extern void rn_cmd_open(uint64_t); rn_cmd_open(R_rcx); R_rax = 0; }   # F_141d5e390 main staging buffer begins
+141d5e421 { extern void rn_cmd_open(uint64_t); rn_cmd_open(R_rcx); R_rax = 0; }   # F_141d5e390 second staging buffer
+141d5e43c { extern void rn_cmd_open(uint64_t); rn_cmd_open(R_rcx); R_rax = 0; }   # F_141d5e390 third staging buffer
+141d5e692 { extern void rn_cmd_close(uint64_t); rn_cmd_close(R_rcx); R_rax = 0; } # F_141d5e630 staging buffer ends (= committed)
+141d5e6f2 { extern void rn_cmd_close(uint64_t); rn_cmd_close(R_rcx); R_rax = 0; } # F_141d5e630
+141d5e892 { extern void rn_cmd_close(uint64_t); rn_cmd_close(R_rcx); R_rax = 0; } # F_141d5e850 main staging buffer ends
+141d5e7ff { extern uint64_t rn_frame_submit(uint64_t); R_rax = rn_frame_submit(R_r9); }   # F_141d5e630 submit (no fence)
+141d5e976 { extern uint64_t rn_frame_submit(uint64_t); R_rax = rn_frame_submit(R_r9); }   # F_141d5e850 submit + the staging fence
+141d5ee00 { extern void rn_copy_buffer_to_image(uint64_t, uint64_t, uint64_t, uint32_t, uint64_t); rn_copy_buffer_to_image(R_rcx, R_rdx, R_r8, rd32(R_rsp + 0x20), rd64(R_rsp + 0x28)); R_rax = 0; }   # F_141d5ed41 streamed texture upload
+141d5ecea { extern void rn_copy_buffer(uint64_t, uint64_t, uint64_t, uint32_t, uint64_t); rn_copy_buffer(R_rcx, R_rdx, R_r8, (uint32_t)R_r9, rd64(R_rsp + 0x20)); R_rax = 0; }   # F_141d5eca2 staging buffer copy
+141d5d9c7 { extern void rn_copy_buffer(uint64_t, uint64_t, uint64_t, uint32_t, uint64_t); rn_copy_buffer(R_rcx, R_rdx, R_r8, (uint32_t)R_r9, rd64(R_rsp + 0x20)); R_rax = 0; }   # F_141d5d982 staging buffer copy
+141d228b9 { extern void rn_copy_buffer(uint64_t, uint64_t, uint64_t, uint32_t, uint64_t); rn_copy_buffer(R_rcx, R_rdx, R_r8, (uint32_t)R_r9, rd64(R_rsp + 0x20)); R_rax = 0; }   # F_141d22862 buffer copy in a context
+141d229ab { extern void rn_copy_buffer(uint64_t, uint64_t, uint64_t, uint32_t, uint64_t); rn_copy_buffer(R_rcx, R_rdx, R_r8, (uint32_t)R_r9, rd64(R_rsp + 0x20)); R_rax = 0; }   # F_141d228f0 buffer copy in a context
+141d5db42 { extern void rn_copy_image(uint64_t, uint64_t, uint64_t, uint32_t, uint64_t); rn_copy_image(R_rcx, R_rdx, R_r9, rd32(R_rsp + 0x28), rd64(R_rsp + 0x30)); R_rax = 0; }   # F_141d5da28 staging image copy
+141d5e354 { extern void rn_copy_image(uint64_t, uint64_t, uint64_t, uint32_t, uint64_t); rn_copy_image(R_rcx, R_rdx, R_r9, rd32(R_rsp + 0x28), rd64(R_rsp + 0x30)); R_rax = 0; }   # F_141d5e130 staging image copy
+# ---- DLSS -> MetalFX (src/render/rn_metalfx.m): the NGX gate wants NVIDIA's NVX extensions; MetalFX needs none ----
+141cc4b16 { wr8(0x1466e8aa8ull, 1); wr8(0x1466e8aa9ull, 1); zf = 0; }   # F_141cc34d0: DLSS gate -> NGX init (ngx_init)
+# the performance overlay's upscaler line (F_1417c8410): MetalFX (src/render/rn_metalfx.m)
+1417c9c3e { R_rdx = (uint64_t)(uintptr_t)"MetalFX : OFF"; }
+1417c9c7d { R_rdx = (uint64_t)(uintptr_t)"MetalFX : Balanced"; }
+1417c9c86 { R_rdx = (uint64_t)(uintptr_t)"MetalFX : Quality"; }
+1417c9c8f { R_rdx = (uint64_t)(uintptr_t)"MetalFX : Balanced"; }
+1417c9c98 { R_rdx = (uint64_t)(uintptr_t)"MetalFX : Performance"; }
+1417c9ca1 { R_rdx = (uint64_t)(uintptr_t)"MetalFX : Ultra Performance"; }
+141cc30e2 { extern _Bool rn_rt_enabled(void); R_rax = (R_rax & ~0xffull) | (rn_rt_enabled() ? 1 : 0); }   # RT gate: Apple GPUs count as RT-capable (unless RT_RN_NO_RT)

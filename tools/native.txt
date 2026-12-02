@@ -1,0 +1,41 @@
+# Guest functions in DOOMEternalx64vk.exe (Steam build, see SHA_STEAM in the Makefile) replaced by native code.
+# Each line: address name, where name is a void name(CPU *c) (no prefix) taking Win64 arguments from c and returning in rax.
+# Generic ones (memmove, memset, strlen, inflate_fast) are in framework/runtime/native.c; id Tech ones go in src/.
+# None identified yet: candidates are the CRT memcpy/memset/strlen and idStr::Cmp/Icmp, found by code signature
+# as in DOOM-Recomp's tools/native.txt.
+# id Tech 7 renderer, native on Metal (src/render, RE1 style: engine functions, never the API below them)
+141c49d50 rn_image_create
+141c48020 rn_image_allocate
+141c489d0 rn_image_views
+141d098b0 rn_swap_recreate
+141d09280 rn_swap_acquire
+141d09670 rn_swap_present
+141d1fca0 rn_transfer_run
+141c12a20 rn_shader_create
+# ---- NGX (DLSS) -> MetalFX (src/render/rn_metalfx.m): the statically linked NGX SDK's entry points and the
+# parameter object's methods (the Set helpers; NGX-internal functions host the Get/Reset slots and callbacks) ----
+1422681a0 ngx_set_ptr
+142267fd0 ngx_set_ptr
+142267f70 ngx_set_ptr
+142268080 ngx_set_i
+1422680e0 ngx_set_ui
+142267f20 ngx_set_d
+142268030 ngx_set_f
+142268140 ngx_set_ull
+142267ec0 ngx_get_ptr
+142268a70 ngx_get_i
+142268ad0 ngx_get_i
+142268ba0 ngx_get_d
+142268c80 ngx_get_f
+142268d90 ngx_get_ull
+142268de0 ngx_reset
+142269130 ngx_optimal_settings
+142269210 ngx_stats
+142268f90 ngx_required_ext
+142268e40 ngx_init
+142268d30 ngx_get_cap_params
+142268c20 ngx_destroy_params
+142268b30 ngx_create_feature
+142268f40 ngx_release_feature
+142268cf0 ngx_evaluate
+140360c40 loc_get_string
