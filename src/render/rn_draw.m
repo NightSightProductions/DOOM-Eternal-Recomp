@@ -36,11 +36,13 @@ static uint32_t mark_first, mark_n;
 static pthread_mutex_t mark_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t ring_limit = RING_SIZE;   // (__atomic builtins)   // allocations may run up to this absolute head
 static uint32_t ring_frame;               // (__atomic builtins)   // counts the marks: a thread's chunk is one frame's
+static void spill_mark(void *event, uint64_t value);
 void rn_ring_mark(void *event, uint64_t value) {
     pthread_mutex_lock(&mark_mu);
     if (mark_n == NMARK) { mark_first = (mark_first + 1) % NMARK; mark_n--; }   // oldest dropped: limit stays where it was
     marks[(mark_first + mark_n++) % NMARK] = (RingMark){event, value, __atomic_load_n(&ring_head, __ATOMIC_RELAXED)};
     __atomic_add_fetch(&ring_frame, 1, __ATOMIC_RELAXED);
+    spill_mark(event, value);
     // usage per frame, for the log
     static uint64_t last, peak; static uint32_t frames;
     uint64_t h = marks[(mark_first + mark_n - 1) % NMARK].head, used = h - last; last = h;
@@ -52,10 +54,7 @@ void rn_ring_mark(void *event, uint64_t value) {
 static void ring_wait(uint64_t need) {   // until allocations up to absolute head `need` can't overwrite in-flight work
     pthread_mutex_lock(&mark_mu);
     while (need > __atomic_load_n(&ring_limit, __ATOMIC_RELAXED)) {
-        if (!mark_n) {   // nothing submitted to wait for: one frame alone fills the ring
-            static int said; if (said++ < 4) RN_LOG("argument ring: a single frame exceeds %u MB\n", RING_SIZE >> 20);
-            break;
-        }
+        if (!mark_n) break;   // nothing submitted to wait for: one frame alone fills the ring (the caller overflows)
         RingMark *m = &marks[mark_first];
         id<MTLSharedEvent> ev = RN_OBJ(id<MTLSharedEvent>, m->event);
         if (ev.signaledValue < m->value) {
@@ -67,7 +66,61 @@ static void ring_wait(uint64_t need) {   // until allocations up to absolute hea
     }
     pthread_mutex_unlock(&mark_mu);
 }
-static uint64_t ring_alloc_shared(uint32_t size, uint8_t **cpu) {
+// Overflow: a frame whose argument buffers don't fit in the ring (the Icon of Sin's arena draws some 36,000 times a
+// frame) used to lap itself: with no older frame to wait for, the ring handed out memory the same frame's earlier
+// draws still pointed at, the GPU read addresses out of the overwritten buffers and faulted, and Metal then ignored
+// every later command buffer (the game froze). Such a frame now takes the rest of its argument buffers from overflow
+// buffers, made when first needed and free again once the frame that used them has run on the GPU.
+#define SPILL_SIZE (64u << 20)
+#define NSPILL 16
+typedef struct Spill { id<MTLBuffer> buf; uint64_t gpu, used; void *event; uint64_t value; int state; uint32_t idle; } Spill;   // state: 0 free, 1 this frame's, 2 in flight
+static Spill spills[NSPILL];
+static int spill_cur = -1;
+static bool spilling;   // (__atomic builtins)   // this frame has outgrown the ring
+static pthread_mutex_t spill_mu = PTHREAD_MUTEX_INITIALIZER;
+static bool spill_alloc(uint32_t size, uint8_t **cpu, id<MTLBuffer> __unsafe_unretained *buf, uint64_t *at) {
+    pthread_mutex_lock(&spill_mu);
+    Spill *s = spill_cur >= 0 ? &spills[spill_cur] : NULL;
+    if (!s || s->used + size > SPILL_SIZE) {
+        s = NULL;
+        for (int i = 0; i < NSPILL && !s; i++) {
+            Spill *c = &spills[i];
+            if (c->buf && c->state == 2 && RN_OBJ(id<MTLSharedEvent>, c->event).signaledValue >= c->value) c->state = 0;
+            if (c->buf && c->state == 0) s = c;
+        }
+        for (int i = 0; i < NSPILL && !s; i++) if (!spills[i].buf) {
+            s = &spills[i];
+            s->buf = [RN_OBJ(id<MTLDevice>, rn_gpu.mtl) newBufferWithLength:SPILL_SIZE options:MTLResourceStorageModeShared |
+                      MTLResourceCPUCacheModeWriteCombined | MTLResourceHazardTrackingModeUntracked];
+            if (!s->buf) { s = NULL; break; }
+            s->buf.label = @"argument buffers (overflow)";
+            s->gpu = s->buf.gpuAddress;
+            rn_resident((__bridge void *)s->buf, true);
+            RN_LOG("argument ring: a frame needs more than %u MB: overflow buffer %d (%u MB)\n", RING_SIZE >> 20, i + 1, SPILL_SIZE >> 20);
+        }
+        if (!s) { pthread_mutex_unlock(&spill_mu); return false; }
+        s->used = 0; s->state = 1; s->idle = 0; spill_cur = (int)(s - spills);
+    }
+    *at = s->used; s->used += size; *buf = s->buf; *cpu = (uint8_t *)s->buf.contents + *at;
+    pthread_mutex_unlock(&spill_mu);
+    return true;
+}
+// a frame was submitted: its overflow buffers are in flight until its fence signals; ones unused for a while go
+static void spill_mark(void *event, uint64_t value) {
+    pthread_mutex_lock(&spill_mu);
+    for (int i = 0; i < NSPILL; i++) {
+        Spill *s = &spills[i];
+        if (!s->buf) continue;
+        if (s->state == 1) { s->state = 2; s->event = event; s->value = value; s->idle = 0; }
+        else if (s->state == 2 && RN_OBJ(id<MTLSharedEvent>, s->event).signaledValue >= s->value) s->state = 0;
+        if (s->state == 0 && ++s->idle > 600) { rn_resident((__bridge void *)s->buf, false); s->buf = nil; }
+    }
+    spill_cur = -1;
+    __atomic_store_n(&spilling, false, __ATOMIC_RELAXED);
+    pthread_mutex_unlock(&spill_mu);
+}
+// size bytes of argument buffer memory: the buffer it is in (the ring, or an overflow buffer) and the offset there
+static uint64_t ring_alloc_shared(uint32_t size, uint8_t **cpu, id<MTLBuffer> __unsafe_unretained *buf) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         ring = [RN_OBJ(id<MTLDevice>, rn_gpu.mtl) newBufferWithLength:RING_SIZE options:MTLResourceStorageModeShared |
@@ -78,29 +131,41 @@ static uint64_t ring_alloc_shared(uint32_t size, uint8_t **cpu) {
     });
     size = (size + 255) & ~255u;
     uint64_t at;
+    if (__atomic_load_n(&spilling, __ATOMIC_RELAXED) && spill_alloc(size, cpu, buf, &at)) return at;
     for (;;) {
         uint64_t h = __atomic_load_n(&ring_head, __ATOMIC_RELAXED), o = h % RING_SIZE;
         uint64_t n = o + size > RING_SIZE ? h + (RING_SIZE - o) + size : h + size;
-        if (n > __atomic_load_n(&ring_limit, __ATOMIC_RELAXED)) { ring_wait(n); if (n > __atomic_load_n(&ring_limit, __ATOMIC_RELAXED)) __atomic_store_n(&ring_limit, n, __ATOMIC_RELAXED); }
+        if (n > __atomic_load_n(&ring_limit, __ATOMIC_RELAXED)) {
+            ring_wait(n);
+            if (n > __atomic_load_n(&ring_limit, __ATOMIC_RELAXED)) {   // nothing left to wait for: this frame alone fills the ring
+                __atomic_store_n(&spilling, true, __ATOMIC_RELAXED);
+                if (spill_alloc(size, cpu, buf, &at)) return at;
+                static int said; if (said++ < 4) RN_LOG("argument ring: no overflow buffer left: a frame overwrites its own argument buffers\n");
+                __atomic_store_n(&ring_limit, n, __ATOMIC_RELAXED);
+            }
+        }
         if (__atomic_compare_exchange_n(&ring_head, &h, n, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) { at = (n - size) % RING_SIZE; break; }
     }
     *cpu = (uint8_t *)ring.contents + at;
+    *buf = ring;
     return at;
 }
 // Each thread carves its argument buffers out of its own chunk of the ring, so the draw threads don't all fight over
 // ring_head (an atomic every draw). A chunk is dropped at the next frame mark: a thread that draws little would
 // otherwise still be writing into its chunk after the ring has come round and handed that memory out again.
 #define RING_CHUNK (256u << 10)
-static uint64_t ring_alloc(uint32_t size, uint8_t **cpu) {
+static uint64_t ring_alloc(uint32_t size, uint8_t **cpu, id<MTLBuffer> __unsafe_unretained *buf) {
     static __thread uint64_t at, end; static __thread uint8_t *base; static __thread uint32_t frame;
+    static __thread id<MTLBuffer> __unsafe_unretained chunk_buf;
     size = (size + 255) & ~255u;
-    if (size > RING_CHUNK / 4) return ring_alloc_shared(size, cpu);
+    if (size > RING_CHUNK / 4) return ring_alloc_shared(size, cpu, buf);
     uint32_t f = __atomic_load_n(&ring_frame, __ATOMIC_RELAXED);
-    if (!base || at + size > end || frame != f) { at = ring_alloc_shared(RING_CHUNK, &base); end = at + RING_CHUNK; base -= at; frame = f; }
-    *cpu = base + at;
+    if (!base || at + size > end || frame != f) { at = ring_alloc_shared(RING_CHUNK, &base, &chunk_buf); end = at + RING_CHUNK; base -= at; frame = f; }
+    *cpu = base + at; *buf = chunk_buf;
     uint64_t r = at; at += size;
     return r;
 }
+static uint64_t ring_address(id<MTLBuffer> __unsafe_unretained buf, uint64_t at) { return (buf == ring ? ring_gpu : buf.gpuAddress) + at; }
 
 // the resources one draw references, made resident on the encoder once each
 typedef struct Uses { id<MTLResource> __unsafe_unretained r[256]; uint32_t n; id<MTLResource> __unsafe_unretained w[64]; uint32_t nw; } Uses;
@@ -268,7 +333,7 @@ static void bind_sets(id<MTLCommandEncoder> __unsafe_unretained e, void **tabs, 
         id<MTLBuffer> __unsafe_unretained buf; uint64_t at = 0;   // owned by the ring / big-set cache: no retain per draw
         if (set && si->set_size[s] > BIG_SET) buf = (__bridge id<MTLBuffer>)big_set(si, s, set);
         else {
-            uint8_t *cpu; at = ring_alloc(si->set_size[s], &cpu);
+            uint8_t *cpu; at = ring_alloc(si->set_size[s], &cpu, &buf);
             if (!si->set_gaps[s]) {   // fields the reflection couldn't map still take space: those bytes must read 0
                 uint64_t covered = 0;
                 for (uint32_t f = 0; f < si->nfield; f++) if (si->field[f].set == s) covered += 8ull * si->field[f].count;
@@ -276,17 +341,19 @@ static void bind_sets(id<MTLCommandEncoder> __unsafe_unretained e, void **tabs, 
             }
             if (!set || si->set_gaps[s] == 2) memset(cpu, 0, si->set_size[s]);
             if (set) encode_set(cpu, si, s, set, u);
-            buf = ring;
+            if (u && buf != ring) use(u, buf, false);   // Metal 3: an overflow buffer is declared like any other resource
         }
-        if (rn_m4) rn_bind_address((__bridge void *)e, tabs, stage, (buf == ring ? ring_gpu : buf.gpuAddress) + at, (uint32_t)si->set_index[s]);
+        if (rn_m4) rn_bind_address((__bridge void *)e, tabs, stage, ring_address(buf, at), (uint32_t)si->set_index[s]);
         else rn_bind_buffer((__bridge void *)e, tabs, stage, buf, at, (uint32_t)si->set_index[s]);
     }
 }
 
 // rn_rt.m: argument buffer memory (GPU address), and one shader's set encoded there for a trace (its resources declared
 // on the compute encoder)
-uint64_t rn_ring_gpu(uint32_t size, uint8_t **cpu) { uint64_t at = ring_alloc(size, cpu); return ring.gpuAddress + at; }
-void *rn_ring_buffer(void) { return (__bridge void *)ring; }
+// (rn_ring_buffer: the buffer this thread's last rn_ring_gpu memory is in, to bind or declare on Metal 3)
+static __thread id<MTLBuffer> __unsafe_unretained ring_last;
+uint64_t rn_ring_gpu(uint32_t size, uint8_t **cpu) { id<MTLBuffer> __unsafe_unretained b; uint64_t at = ring_alloc(size, cpu, &b); ring_last = b; return ring_address(b, at); }
+void *rn_ring_buffer(void) { return (__bridge void *)(ring_last ?: ring); }
 uint64_t rn_rt_set(void *encp, const RnShaderInfo *si, uint32_t s, RnSet *set) {
     id<MTLComputeCommandEncoder> __unsafe_unretained e = (__bridge id<MTLComputeCommandEncoder>)encp;
     if (s >= RN_SETS || !si->set_size[s]) return 0;
@@ -295,13 +362,14 @@ uint64_t rn_rt_set(void *encp, const RnShaderInfo *si, uint32_t s, RnSet *set) {
         if (!rn_m4) [e useResource:b usage:MTLResourceUsageRead];
         return b.gpuAddress;
     }
-    Uses u = {0}; uint8_t *cpu;
-    uint64_t at = ring_alloc(si->set_size[s], &cpu);
+    Uses u = {0}; uint8_t *cpu; id<MTLBuffer> __unsafe_unretained rb;
+    uint64_t at = ring_alloc(si->set_size[s], &cpu, &rb);
     memset(cpu, 0, si->set_size[s]);
     if (set) encode_set(cpu, si, s, set, rn_m4 ? NULL : &u);
+    if (!rn_m4 && rb != ring) use(&u, rb, false);
     if (u.n) [e useResources:u.r count:u.n usage:MTLResourceUsageRead];
     if (u.nw) [e useResources:u.w count:u.nw usage:MTLResourceUsageRead | MTLResourceUsageWrite];
-    return ring.gpuAddress + at;
+    return ring_address(rb, at);
 }
 
 static struct { _Atomic uint64_t draws, no_enc, no_pipe; } st;
@@ -407,7 +475,7 @@ static void draw(const Draw *d) {
             const RnShaderInfo *si = p->stage[k];
             if (!si || si->push_index < 0) continue;
             if (rn_m4) {
-                if (!push_at) { uint8_t *cpu; push_at = ring_gpu + ring_alloc(sizeof push, &cpu); memcpy(cpu, push, sizeof push); }
+                if (!push_at) { uint8_t *cpu; id<MTLBuffer> __unsafe_unretained pb; uint64_t pa = ring_alloc(sizeof push, &cpu, &pb); push_at = ring_address(pb, pa); memcpy(cpu, push, sizeof push); }
                 rn_bind_address((__bridge void *)e, cmd->at, k, push_at, (uint32_t)si->push_index);
             } else if (k == RN_VERT) [e setVertexBytes:push length:sizeof push atIndex:si->push_index];
             else [e setFragmentBytes:push length:sizeof push atIndex:si->push_index];
