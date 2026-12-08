@@ -90,10 +90,7 @@ APP_FLAGS += --no-vulkan --resource $(BUILD)/shaders/doom.metallib --resource $(
 else
 APP_FLAGS += --no-vulkan --resource $(BUILD)/shaders/source=shaders_msl
 endif
-# (the framework's make_app.py writes its own minimum into Info.plist: ours, then signed again. APP_FLAGS ends the
-# app rule's command line.)
-APP_FLAGS += && plutil -replace LSMinimumSystemVersion -string $(MACOS_MIN) "$(BUILD)/$(APP_FILE).app/Contents/Info.plist" \
-             && codesign --force --sign - "$(BUILD)/$(APP_FILE).app"
+APP_FLAGS += --min-macos $(MACOS_MIN)
 endif
 
 # the reference renderer's driver: KosmicKrisp staged next to build-vk/boot (runtime/vulkan.c looks in <exe dir>/
