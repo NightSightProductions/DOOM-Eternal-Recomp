@@ -21,7 +21,8 @@ This is an unofficial community project. It is not affiliated with or endorsed b
   - A Mac with Apple Silicon (M1 or later).
   - macOS 15 is the minimum. macOS 26 is recommended.
   - Ray traced reflections need an M3 or later. On the M1 and M2 the game does not offer them.
-  - Your own copy of DOOM Eternal from Steam or GOG.
+  - Your own copy of DOOM Eternal from Steam or GOG. For a Steam copy, Steam for Mac has to be running and signed
+    in to the account that owns the game.
 
 On a Mac with 16GB of memory, a **Texture Pool Size** of **Medium** is recommended.
 
@@ -38,6 +39,12 @@ On a Mac with 16GB of memory, a **Texture Pool Size** of **Medium** is recommend
      offers to install them).
   4. Launch **DOOM Eternal** from your Applications folder.
 
+**A Steam copy needs Steam for Mac running.** The port checks with Steam that your account owns DOOM Eternal, so
+the Steam for Mac client has to be running and signed in to that account, both while the installer runs and every
+time you play. A game borrowed through Family Sharing counts, and so does Steam's own offline mode. This also
+applies when the game files themselves were downloaded with Steam for Windows in CrossOver or Whisky. A GOG copy
+needs none of this.
+
 **The game opens by itself during installation.** Near the end of the build, a black game window appears for about
 20 seconds and then closes on its own. That is the installer starting the game once to collect its shaders, which
 are then converted to Metal on your Mac. Leave it alone until it closes.
@@ -52,6 +59,12 @@ Some things worth knowing:
     and there are no achievements, cloud saves or online features (Battlemode, events). Saved games are kept
     on your Mac, in `~/Library/Application Support/doom-eternal-recomp/galaxy-storage`. The Steam Play tool below
     needs DOOM Eternal in your Steam library, so the installer skips it for a GOG copy.
+  - Controller rumble is off by default. On some Macs the rumble makes a macOS service use more and more
+    processor time while a controller is connected, and the frame rate drops the longer you play. The controller
+    itself works as usual. To turn rumble on, start the game with `RT_HAPTICS=on`, for example
+    `open -a "DOOM Eternal" --env RT_HAPTICS=on`.
+  - The port only runs the supported release of `DOOMEternalx64vk.exe` and refuses any other file. If a game
+    update changes the executable, the port will not start until a new version of it supports that build.
   - The installer contains no part of the game. The translated code and the Metal shaders are made on your Mac,
     from your copy.
   - To remove the port, run the installer again and choose **Uninstall DOOM Eternal Recomp**. Your saved games

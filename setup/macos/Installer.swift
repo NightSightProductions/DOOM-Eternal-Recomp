@@ -207,6 +207,9 @@ final class WelcomePage: WizardPage {
                          "You need the Windows version of \(gameTitle) from Steam or GOG (downloaded with Steam for Mac, or installed with CrossOver), " +
                          "Apple's Command Line Tools (Setup will offer to install them) and an internet connection. " +
                          "Building takes about 10 to 25 minutes and needs about 5 GB of temporary disk space.\n\n" +
+                         "For a Steam copy, Steam for Mac has to be running and signed in to the account that owns \(gameTitle), " +
+                         "during setup and whenever you play. Near the end of the build the game opens by itself for about " +
+                         "20 seconds, as a black window, and closes again.\n\n" +
                          "Click Next to continue.")
         body.textColor = .black
         let uninstall = NSButton(title: "Uninstall \(appName)…", target: nil, action: nil)

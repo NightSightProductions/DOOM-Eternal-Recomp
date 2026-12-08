@@ -80,6 +80,11 @@ __attribute__((constructor)) static void compile_shaders_only(void) {
 __attribute__((constructor)) static void gog_offline(void) { setenv("DOOMETERNAL_STEAM_OFFLINE", "1", 0); }
 #endif
 
+// Controller rumble is off unless RT_HAPTICS=on: with a controller connected, the rumble's CoreHaptics player sends
+// macOS's gamecontrollerd into a busy loop (about 190% CPU on two threads) that takes more of the game's frames the
+// longer it runs. The pad itself works as before.
+__attribute__((constructor)) static void haptics_default(void) { setenv("RT_HAPTICS", "off", 0); }
+
 const RtGame rt_game = {
     .name = "DOOM Eternal",
     .exe = "DOOMEternalx64vk.exe",
@@ -93,6 +98,15 @@ const RtGame rt_game = {
     .env_prefix = "DOOMETERNAL",
     .steam_folder = "DOOMEternal",
     .steam_app_id = 782330,
+    // The translated code only fits the build it was made from, so any other DOOMEternalx64vk.exe is refused. The
+    // Steam release also only starts with Steam running and signed in to an account that owns the game (bought, or
+    // borrowed through Family Sharing). The GOG release has no such check: there is no Galaxy client to ask.
+#ifdef DOOM_EDITION_GOG
+    .exe_sha256 = "998c2d64f51259a1b30cfcd1e24f8c809808b562428d25a0f03b1dd1a16ff43c",
+#else
+    .exe_sha256 = "69dc13e88d1c19133ead7950dc64ebcbd4a5a3f6bd6f9c336ebffe56df6a1c11",
+    .steam_require_ownership = 1,
+#endif
     .relaunch_prefix = "DOOMEternal",
     // The engine sizes its job pool to 2 workers here (it counts only the performance cores). With 6 the first hall of
     // e1m1 runs at 18 ms a frame instead of 21 ms on a 10-core M5. Appended after the user's arguments, so this wins.

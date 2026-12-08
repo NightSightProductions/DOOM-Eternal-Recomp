@@ -105,7 +105,7 @@ if [[ ! -f build/shaders/manifest.txt && ! -f build/shaders/source/manifest.txt 
     if ! ls "$SPIRV"/*.spv >/dev/null 2>&1; then
         echo "Starting the game once to collect its shaders (a black window: it closes by itself)"
         rc=0; RT_RN_SHADER_CAPTURE="$SPIRV" build/boot >/dev/null 2>&1 || rc=$?
-        ls "$SPIRV"/*.spv >/dev/null 2>&1 || die "the game's shaders could not be collected (the game ended with status $rc; see ~/Library/Logs/DOOMEternal-recomp.log)"
+        ls "$SPIRV"/*.spv >/dev/null 2>&1 || die "the game's shaders could not be collected (the game ended with status $rc; see ~/Library/Logs/DOOMEternal-recomp.log). For the Steam release, Steam has to be running and signed in to the account that owns the game."
         [[ $rc -eq 0 ]] || echo "note: the capture run ended with status $rc; continuing with $(ls "$SPIRV"/*.spv | wc -l | tr -d ' ') shaders"
     fi
     make -s shaders SPIRV_DIR="$SPIRV" SPIRV_CROSS="$XC"
