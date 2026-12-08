@@ -1,3 +1,4 @@
+#include <pthread.h>
 #include <stdatomic.h>
 // Memory, buffers, command pools / buffers (as objects), fences and semaphores.
 //
@@ -359,6 +360,7 @@ static RnSync *sync_new(bool fence, bool signaled) {
     s->event = RN_RETAIN([RN_OBJ(id<MTLDevice>, rn_gpu.mtl) newSharedEvent]);
     s->fence = fence;
     s->target = signaled ? 0 : UINT64_MAX;
+    s->magic = 0x434e5953u;
     return s;
 }
 void I_vulkan_1_dll_vkCreateFence(CPU *c) {
@@ -367,9 +369,21 @@ void I_vulkan_1_dll_vkCreateFence(CPU *c) {
     RET(VK_SUCCESS);
 }
 void I_vulkan_1_dll_vkCreateSemaphore(CPU *c) { *(uint64_t *)PTR(A3) = RN_TOKEN(sync_new(false, false)); RET(VK_SUCCESS); }
-static void sync_free(RnSync *s) { if (s) { RN_RELEASE(s->event); free(s); } }
-void I_vulkan_1_dll_vkDestroyFence(CPU *c) { sync_free(PTR(A1)); }
-void I_vulkan_1_dll_vkDestroySemaphore(CPU *c) { sync_free(PTR(A1)); }
+// A handle that is not a live fence or semaphore is not freed. At shutdown the engine walks a per-image array of
+// its swap chain (+0xb0) that this renderer's swap chain never fills with semaphores, and hands what it finds there
+// to vkDestroySemaphore: releasing that as an event crashed the game as it quit.
+#define SYNC_MAGIC 0x434e5953u   // 'SYNC'
+static void sync_free(RnSync *s, const char *what, CPU *c) {
+    if (!s) return;
+    if (s->magic != SYNC_MAGIC) {
+        static int said; if (said++ < 8) RN_LOG("%s: %p is not a live handle, called from %llx: ignored\n", what, (void *)s, (unsigned long long)rd64(c->rsp));
+        return;
+    }
+    s->magic = 0;
+    RN_RELEASE(s->event); free(s);
+}
+void I_vulkan_1_dll_vkDestroyFence(CPU *c) { sync_free(PTR(A1), "vkDestroyFence", c); }
+void I_vulkan_1_dll_vkDestroySemaphore(CPU *c) { sync_free(PTR(A1), "vkDestroySemaphore", c); }
 
 static bool fence_done(RnSync *f) {
     uint64_t t = f->target;

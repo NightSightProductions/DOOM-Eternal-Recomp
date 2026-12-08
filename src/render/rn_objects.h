@@ -82,6 +82,7 @@ typedef struct RnSync {
     _Atomic uint64_t next;       // last value handed to a submission
     _Atomic uint64_t target;     // fences: signaled when event >= target (UINT64_MAX: reset, nothing submitted)
     bool fence;
+    uint32_t magic;              // set while the handle is live (vkDestroyFence / vkDestroySemaphore check it)
 } RnSync;
 
 // ---- descriptors (rn_descriptor.m) ----
